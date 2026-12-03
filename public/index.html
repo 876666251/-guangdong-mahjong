@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>广东麻将</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>广东麻将</h1><p>温泉四人桌 <span>·</span> 自摸版</p></header>
+  <section id="account-gate">
+    <form id="auth-form" aria-labelledby="auth-title">
+      <h2 id="auth-title">登录牌桌</h2>
+      <label for="username">账号</label>
+      <input id="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" required>
+      <label for="password">密码</label>
+      <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <div class="field"><button type="submit" class="primary" value="login">登录</button><button type="submit" value="register">注册并入场</button></div>
+      <p id="auth-status" role="status">正在连接…</p>
+    </form>
+  </section>
+  <main id="room" hidden>
+    <section class="game" aria-label="温泉麻将桌">
+      <div id="table">
+        <section id="seat-north" class="seat north"></section>
+        <section id="seat-west" class="seat west"></section>
+        <section class="felt" aria-label="桌面">
+          <div id="river-north" class="river north-river"></div>
+          <div id="river-west" class="river west-river"></div>
+          <div class="round"><div id="wind">东风</div><div id="wall">未开局</div><div id="turn-clock"></div><div id="ghost"></div><div id="claim-preview" hidden><strong id="claim-label"></strong><div id="claim-tile"></div><small id="claim-clock"></small></div></div>
+          <div id="river-east" class="river east-river"></div>
+          <div id="river-south" class="river south-river"></div>
+        </section>
+        <section id="seat-east" class="seat east"></section>
+        <section id="seat-south" class="seat south"></section>
+      </div>
+      <div id="hand" aria-label="我的手牌"></div>
+      <div id="horses" hidden></div>
+      <div class="game-controls">
+        <p id="status" role="status">正在连接…</p>
+        <div id="actions"></div>
+      </div>
+    </section>
+    <aside>
+      <section>
+        <div class="account-title"><h2>我的设置</h2><button id="logout" type="button">退出</button></div>
+        <p id="my-chips">筹码 50</p>
+        <details id="record-details"><summary>我的战绩</summary><p id="record-summary"></p><ol id="record"></ol></details>
+        <form id="name-form">
+          <label for="name">昵称</label>
+          <div class="field"><input id="name" maxlength="20" autocomplete="nickname" required><button type="submit">保存</button></div>
+        </form>
+        <div class="field stacked">
+          <label for="skin">人物皮肤</label>
+          <select id="skin"></select>
+          <details>
+            <summary>自定义角色</summary>
+            <form id="custom-form" class="field stacked">
+              <label for="custom-front">正面图</label>
+              <input id="custom-front" type="file" accept="image/png,image/jpeg,image/webp" required>
+              <label for="custom-side">朝右侧面图</label>
+              <input id="custom-side" type="file" accept="image/png,image/jpeg,image/webp" required>
+              <label for="custom-rear">背面图</label>
+              <input id="custom-rear" type="file" accept="image/png,image/jpeg,image/webp" required>
+              <button type="submit">应用自定义角色</button>
+            </form>
+          </details>
+        </div>
+        <label class="field stacked" for="theme">牌桌主题
+          <select id="theme"><option value="jade">翡翠绿</option><option value="blue">藏青蓝</option><option value="plum">梅子红</option></select>
+        </label>
+        <p id="profile-status" role="status"></p>
+      </section>
+      <section class="room-chat">
+        <h2>房间聊天</h2>
+        <p id="spectators"></p>
+        <ol id="chat-log" role="log" aria-label="房间聊天"></ol>
+        <form id="chat-form" class="field"><input id="chat" placeholder="输入消息" aria-label="输入消息" maxlength="200" required><button type="submit">发送</button></form>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
