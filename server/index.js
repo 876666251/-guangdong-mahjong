@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Accounts, remoteIP } from './accounts.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { SKINS } from '../public/characters.js';
+import { findVoicePack, voiceLine } from '../public/voicepacks.js';
 import { Game, settleChips, START_CHIPS } from './game.js';
 
 const port = Number(process.env.PORT) || 3001;
@@ -43,6 +44,22 @@ const live = () => game && game.phase !== 'over';
 const send = (ws, body) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(body)); };
 const broadcast = body => { for (const ws of wss.clients) if (ws.profile) send(ws, body); };
 const seatOf = ws => seats.findIndex(seat => seat?.ws === ws);
+const voiceAt = new Map(); // 每个座位上一句台词的时间，避免连续碰牌刷屏
+
+/**
+ * 语音包：让某个座位说一句台词，广播给所有人，字幕显示在说话者座位旁边。
+ * 目前"语音包"只有字幕、没有音频；同一座位 8 秒内最多一句，开局那句不受限。
+ */
+function speak(seat, kind) {
+  const member = seats[seat];
+  const text = member ? voiceLine(member.profile.voicepack) : '';
+  if (!text) return;
+  const now = Date.now();
+  if (kind !== 'start' && now - (voiceAt.get(seat) || 0) < 8000) return;
+  voiceAt.set(seat, now);
+  broadcast({ type: 'voice', seat, name: member.profile.name, text, kind });
+  console.log(`[voice] ${member.profile.name}（${kind}）：${text}`);
+}
 
 function room() {
   const list = [...wss.clients].filter(ws => ws.profile && ws.readyState === WebSocket.OPEN);
@@ -69,6 +86,7 @@ function afterAction() {
   clearTimeout(botTimer);
   clearTimeout(claimTimer);
   clearTimeout(turnTimer);
+  for (const event of game.events.splice(0)) speak(event.seat, event.kind);
   if (game.phase === 'over') {
     if (!game.settled) {
       game.settled = true;
@@ -148,6 +166,8 @@ function start(ws, fillBots) {
   game.rated = seats.every(seat => !!seat.ws && seat.profile.chips > 0);
   room();
   afterAction();
+  // 开局：选了语音包的人各说一句
+  seats.forEach((seat, i) => speak(i, 'start'));
 }
 
 function enter(ws, account, token) {
@@ -215,6 +235,10 @@ wss.on('connection', (ws, request) => {
           ws.profile.views = {};
         }
         if (msg.views) ws.profile.views = validatedViews(msg.views) || ws.profile.views;
+        if (typeof msg.voicepack === 'string') {
+          const pack = findVoicePack(msg.voicepack);
+          if (pack) ws.profile.voicepack = pack.id;
+        }
         accounts.save();
         send(ws, { type: 'profile', profile: ws.profile });
         room();

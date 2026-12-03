@@ -1,5 +1,6 @@
 import { SKINS } from './characters.js';
 import { suitArt } from './tile-art.js';
+import { findVoicePack, VOICE_PACKS } from './voicepacks.js';
 
 const $ = id => document.getElementById(id);
 const positions = ['south', 'east', 'north', 'west'];
@@ -8,7 +9,8 @@ const actions = { win: '自摸', pong: '碰', kong: '杠', pass: '过' };
 const suits = ['万', '筒', '条'];
 const marks = '一二三四五六七八九';
 const honors = ['東', '南', '西', '北', '中', '發', '白'];
-let profile = { name: '', skin: 'lulu', views: {} };
+const VOICE_MS = 3200; // 一句字幕停留多久
+let profile = { name: '', skin: 'lulu', views: {}, voicepack: 'none' };
 let room = { seats: Array(4).fill(null), guests: [] };
 let game = null;
 let seat = -1;
@@ -24,6 +26,7 @@ const uploadedOption = new Option('自定义角色', 'uploaded');
 uploadedOption.disabled = true;
 uploadedOption.hidden = true;
 $('skin').add(uploadedOption);
+for (const pack of VOICE_PACKS) $('voice').add(new Option(pack.name, pack.id));
 $('name').value = profile.name;
 $('skin').value = profile.skin;
 $('theme').value = localStorage.getItem('mahjong-theme') || 'jade';
@@ -38,6 +41,45 @@ function send(type, fields = {}) {
   if (!connected || ws.readyState !== WebSocket.OPEN) return false;
   ws.send(JSON.stringify({ type, ...fields }));
   return true;
+}
+
+// ---------- 角色语音包 ----------
+// 每个座位常驻一个气泡节点，位置随"自己永远在南家"的视角旋转，
+// 收到服务器广播的 voice 消息就填字并显示几秒。
+
+const voiceNodes = Array.from({ length: 4 }, (_, index) => {
+  const node = document.createElement('div');
+  node.className = 'voice-bubble';
+  node.dataset.seat = String(index);
+  $('voices').append(node);
+  return node;
+});
+const voiceTimers = Array(4).fill(0);
+
+function showVoice(index, name, text) {
+  const node = voiceNodes[index];
+  if (!node) return;
+  const who = document.createElement('b');
+  who.textContent = name;
+  node.replaceChildren(who, document.createTextNode(`：${text}`));
+  node.classList.add('show');
+  clearTimeout(voiceTimers[index]);
+  voiceTimers[index] = setTimeout(() => node.classList.remove('show'), VOICE_MS);
+}
+
+/** 座位号 → 屏幕上的方位（自己在南家） */
+function placeVoices() {
+  const anchor = Math.max(0, seat);
+  voiceNodes.forEach((node, index) => {
+    const position = positions[(index - anchor + 4) % 4];
+    for (const name of positions) node.classList.toggle(name, name === position);
+  });
+}
+
+/** 预览：选了哪句，牌桌上就弹哪句 */
+function updateVoicePreview() {
+  const pack = findVoicePack($('voice').value);
+  $('voice-preview').textContent = pack && pack.lines.length ? `预览：${pack.lines.join(' / ')}` : '';
 }
 
 function connect() {
@@ -76,6 +118,7 @@ function connect() {
       record = message.record;
       render();
     } else if (message.type === 'chat') addChat(message.message);
+    else if (message.type === 'voice') showVoice(message.seat, message.name, message.text);
   };
   ws.onclose = () => {
     connected = false;
@@ -88,11 +131,13 @@ function connect() {
 }
 
 function updateProfile(next) {
-  profile = { name: next.name, skin: next.skin, views: next.views || {} };
+  profile = { name: next.name, skin: next.skin, views: next.views || {}, voicepack: next.voicepack || 'none' };
   chips = next.chips;
   $('name').value = profile.name;
   uploadedOption.hidden = !profile.views.front;
   $('skin').value = uploadedOption.hidden ? profile.skin : 'uploaded';
+  $('voice').value = findVoicePack(profile.voicepack) ? profile.voicepack : 'none';
+  updateVoicePreview();
 }
 
 function addChat({ name, text }) {
@@ -182,7 +227,9 @@ function renderSeat(position, index, live) {
     const label = document.createElement('small');
     const delta = game?.result?.changes?.[index];
     const amount = delta === undefined || delta === 0 ? String(member.chips) : `${member.chips}（${delta > 0 ? '+' : ''}${delta}）`;
-    label.textContent = [own && '我', member.bot && '电脑', game?.dealer === index && '庄', `筹码 ${amount}`].filter(Boolean).join(' · ');
+    const pack = findVoicePack(member.voicepack);
+    label.textContent = [own && '我', member.bot && '电脑', game?.dealer === index && '庄', `筹码 ${amount}`, pack?.short]
+      .filter(Boolean).join(' · ');
     if (label.textContent) details.append(label);
   } else if (connected && !live && seat < 0) {
     details.append(button('入座', () => send('sit', { seat: index })));
@@ -276,6 +323,7 @@ function renderClaim() {
 function render() {
   renderClaim();
   renderClock();
+  placeVoices();
   const live = !!game && game.phase !== 'over';
   const anchor = Math.max(0, seat);
   positions.forEach((position, offset) => renderSeat(position, (anchor + offset) % 4, live));
@@ -341,6 +389,10 @@ $('logout').onclick = () => send('logout');
 $('name-form').onsubmit = event => { event.preventDefault(); send('profile', { name: $('name').value }); };
 $('skin').onchange = event => {
   if (send('profile', { skin: event.target.value })) $('profile-status').textContent = '';
+};
+$('voice').onchange = event => {
+  if (send('profile', { voicepack: event.target.value })) $('profile-status').textContent = '';
+  updateVoicePreview();
 };
 async function readSkin(file) {
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {

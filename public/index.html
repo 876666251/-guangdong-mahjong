@@ -22,6 +22,7 @@
   <main id="room" hidden>
     <section class="game" aria-label="温泉麻将桌">
       <div id="table">
+        <div id="voices" aria-hidden="true"></div>
         <section id="seat-north" class="seat north"></section>
         <section id="seat-west" class="seat west"></section>
         <section class="felt" aria-label="桌面">
@@ -69,6 +70,11 @@
         <label class="field stacked" for="theme">牌桌主题
           <select id="theme"><option value="jade">翡翠绿</option><option value="blue">藏青蓝</option><option value="plum">梅子红</option></select>
         </label>
+        <div class="field stacked">
+          <label for="voice">角色语音包</label>
+          <select id="voice"></select>
+          <p id="voice-preview" class="voice-preview"></p>
+        </div>
         <p id="profile-status" role="status"></p>
       </section>
       <section class="room-chat">

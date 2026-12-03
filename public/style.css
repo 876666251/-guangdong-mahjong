@@ -172,3 +172,31 @@ summary { cursor: pointer; color: var(--gold); font-size: 13px; }
 #claim-preview strong, #claim-clock { font-size: 12px; }
 #claim-preview .tile { width: clamp(37px, 5vw, 55px); height: clamp(49px, 6.4vw, 70px); font-size: clamp(24px, 3vw, 35px); }
 #claim-clock { font-variant-numeric: tabular-nums; }
+
+/* 角色语音包：说话者座位旁弹出的字幕气泡，按自己的视角旋转方位 */
+#voices { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.voice-bubble {
+  position: absolute;
+  max-width: min(56%, 340px);
+  padding: 5px 11px;
+  border: 1px solid var(--gold);
+  border-radius: 11px;
+  background: #0e241ff2;
+  color: var(--cream);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 14px #0008;
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.voice-bubble.show { opacity: 1; }
+.voice-bubble b { color: var(--gold); font-weight: 750; }
+.voice-bubble.north { top: 6px; left: 50%; transform: translateX(-50%); }
+.voice-bubble.south { bottom: 6px; left: 50%; transform: translateX(-50%); }
+.voice-bubble.west { left: 6px; top: 50%; transform: translateY(-50%); }
+.voice-bubble.east { right: 6px; top: 50%; transform: translateY(-50%); }
+.voice-preview { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.voice-preview:empty { display: none; }
+

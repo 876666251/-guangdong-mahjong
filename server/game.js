@@ -97,6 +97,8 @@ export class Game {
     this.dealer = dealer;
     this.ghost = ghost;
     this.result = null;
+    // 供外层做提示（语音包字幕等）的事件队列，由调用方取走后清空
+    this.events = [];
     this.hands = Array.from({ length: 4 }, () => wall.splice(-13));
     this.wall = wall;
     this.melds = Array.from({ length: 4 }, () => []);
@@ -160,12 +162,14 @@ export class Game {
         .reverse().map(tile => ({ tile, hit: horseWind(tile) === wind }));
       this.result = { count, horses, stake: BASE_CHIPS + horses.filter(horse => horse.hit).length };
       this.phase = 'over';
+      this.events.push({ kind: 'win', seat });
     } else if (kind === 'kong') {
       if (!this.kongs(seat).includes(tile)) return false;
       const set = this.melds[seat].find(value => value.kind === 'pong' && value.tile === tile);
       this.remove(seat, tile, set ? 1 : 4);
       if (set) set.kind = 'kong';
       else this.melds[seat].push({ kind: 'closed', tile });
+      this.events.push({ kind: 'kong', seat });
       this.draw(seat, now);
     } else {
       if (!this.count(seat, tile)) return false;
@@ -197,6 +201,7 @@ export class Game {
       this.rivers[seat].pop();
       this.remove(other, tile, kind === 'pong' ? 2 : 3);
       this.melds[other].push({ kind, tile });
+      this.events.push({ kind, seat: other });
       if (kind === 'kong') this.draw(other, now);
       else {
         this.turn = other;

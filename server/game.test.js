@@ -95,3 +95,31 @@ test('碰和明杠都拥有 15 秒响应时间，到点未确认则过牌', () =
   assert.equal(game.turn, 1);
   assert.equal(game.phase, 'discard');
 });
+
+test('语音包事件：碰、杠、自摸各记录一次，取走后清空', () => {
+  const game = new Game(0, undefined, 33);
+  assert.deepEqual(game.events, [], '开局没有事件');
+
+  // 暗杠
+  game.hands[0] = [2, 2, 2, 2, 6];
+  game.drawn = 2;
+  assert.ok(game.act(0, 'kong', 2));
+  assert.deepEqual(game.events.splice(0), [{ kind: 'kong', seat: 0 }]);
+  assert.deepEqual(game.events, [], '取走后清空');
+
+  // 碰
+  game.hands[0] = [6];
+  game.hands[1] = [6, 6];
+  game.hands[2] = [9];
+  game.hands[3] = [10];
+  assert.ok(game.act(0, 'discard', 6));
+  assert.ok(game.act(1, 'pong'));
+  assert.deepEqual(game.events.splice(0), [{ kind: 'pong', seat: 1 }]);
+
+  // 自摸
+  const win = new Game(2, undefined, 33);
+  win.hands[2] = winning.slice();
+  win.drawn = 32;
+  assert.ok(win.act(2, 'win'));
+  assert.deepEqual(win.events, [{ kind: 'win', seat: 2 }]);
+});

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { isIP } from 'node:net';
 import { START_CHIPS } from './game.js';
+import { DEFAULT_VOICE_PACK } from '../public/voicepacks.js';
 
 export function remoteIP(request, trustCloudflare = false) {
   const socketIP = request.socket.remoteAddress || '';
@@ -39,7 +40,7 @@ export class Accounts {
     const hash = scryptSync(password, salt, 32).toString('hex');
     const account = {
       username, ip, salt, hash,
-      profile: { name: username, skin: 'lulu', views: {}, chips: START_CHIPS },
+      profile: { name: username, skin: 'lulu', views: {}, chips: START_CHIPS, voicepack: DEFAULT_VOICE_PACK },
       record: { played: 0, wins: 0, draws: 0, recent: [] },
     };
     this.users.set(username, account);
