@@ -10,7 +10,10 @@ const suits = ['万', '筒', '条'];
 const marks = '一二三四五六七八九';
 const honors = ['東', '南', '西', '北', '中', '發', '白'];
 const VOICE_MS = 3200; // 一句字幕停留多久
+const EMOTE_MS = 3600; // 一个表情停留多久
 let profile = { name: '', skin: 'lulu', views: {}, voicepack: 'none' };
+let emotePacks = []; // 服务器扫出来的表情库：[{ id, name, images: [url] }]
+let emoteTab = 0;
 let room = { seats: Array(4).fill(null), guests: [] };
 let game = null;
 let seat = -1;
@@ -68,13 +71,79 @@ function showVoice(index, name, text) {
 }
 
 /** 座位号 → 屏幕上的方位（自己在南家） */
-function placeVoices() {
+function placeAtSeats(nodes) {
   const anchor = Math.max(0, seat);
-  voiceNodes.forEach((node, index) => {
+  nodes.forEach((node, index) => {
     const position = positions[(index - anchor + 4) % 4];
     for (const name of positions) node.classList.toggle(name, name === position);
   });
 }
+
+// ---------- 表情 ----------
+// 和语音一样每个座位一个常驻节点，收到 emote 广播就换成那张图并显示几秒。
+
+const emoteNodes = Array.from({ length: 4 }, () => {
+  const node = document.createElement('div');
+  node.className = 'emote-pop';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.decoding = 'async';
+  node.append(image);
+  $('emotes').append(node);
+  return node;
+});
+const emoteTimers = Array(4).fill(0);
+
+function showEmote(index, src) {
+  const node = emoteNodes[index];
+  if (!node) return;
+  node.firstElementChild.src = src;
+  node.classList.remove('show');
+  void node.offsetWidth; // 重新触发弹出动画
+  node.classList.add('show');
+  clearTimeout(emoteTimers[index]);
+  emoteTimers[index] = setTimeout(() => node.classList.remove('show'), EMOTE_MS);
+}
+
+function renderEmotePanel() {
+  const tabs = $('emote-tabs');
+  const grid = $('emote-grid');
+  tabs.replaceChildren();
+  if (!emotePacks.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '表情库是空的';
+    grid.replaceChildren(empty);
+    return;
+  }
+  if (emoteTab >= emotePacks.length) emoteTab = 0;
+  emotePacks.forEach((pack, index) => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(index === emoteTab));
+    tab.textContent = pack.name;
+    tab.onclick = () => {
+      emoteTab = index;
+      renderEmotePanel();
+    };
+    tabs.append(tab);
+  });
+  grid.replaceChildren(...emotePacks[emoteTab].images.map(src => {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.title = '发送这个表情';
+    const image = document.createElement('img');
+    image.src = src;
+    image.alt = '';
+    image.loading = 'lazy';
+    cell.append(image);
+    cell.onclick = () => {
+      if (send('emote', { src })) $('emote-panel').hidden = true;
+    };
+    return cell;
+  }));
+}
+
 
 /** 预览：选了哪句，牌桌上就弹哪句 */
 function updateVoicePreview() {
@@ -100,6 +169,7 @@ function connect() {
       $('password').value = '';
       $('auth-status').textContent = '';
       localStorage.setItem('mahjong-token', message.token);
+      emotePacks = Array.isArray(message.emotes) ? message.emotes : [];
       updateProfile(message.profile);
       $('chat-log').replaceChildren();
       message.history.forEach(addChat);
@@ -119,6 +189,11 @@ function connect() {
       render();
     } else if (message.type === 'chat') addChat(message.message);
     else if (message.type === 'voice') showVoice(message.seat, message.name, message.text);
+    else if (message.type === 'emote') showEmote(message.seat, message.src);
+    else if (message.type === 'emotes') {
+      emotePacks = Array.isArray(message.packs) ? message.packs : [];
+      renderEmotePanel();
+    }
   };
   ws.onclose = () => {
     connected = false;
@@ -323,7 +398,11 @@ function renderClaim() {
 function render() {
   renderClaim();
   renderClock();
-  placeVoices();
+  placeAtSeats(voiceNodes);
+  placeAtSeats(emoteNodes);
+  const canEmote = connected && seat >= 0;
+  $('emote-btn').disabled = !canEmote;
+  if (!canEmote) $('emote-panel').hidden = true;
   const live = !!game && game.phase !== 'over';
   const anchor = Math.max(0, seat);
   positions.forEach((position, offset) => renderSeat(position, (anchor + offset) % 4, live));
@@ -428,6 +507,17 @@ $('custom-form').onsubmit = async event => {
     apply.disabled = false;
   }
 };
+$('emote-btn').onclick = () => {
+  const panel = $('emote-panel');
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) {
+    renderEmotePanel();
+    send('emotes'); // 顺便刷新表情库：新加的角色或图片不用重启服务
+  }
+};
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') $('emote-panel').hidden = true;
+});
 $('chat-form').onsubmit = event => {
   event.preventDefault();
   const field = $('chat');

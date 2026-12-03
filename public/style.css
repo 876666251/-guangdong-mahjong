@@ -200,3 +200,35 @@ summary { cursor: pointer; color: var(--gold); font-size: 13px; }
 .voice-preview { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .voice-preview:empty { display: none; }
 
+/* 表情：座位旁弹出的贴图 */
+#emotes { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.emote-pop { position: absolute; width: clamp(104px, 15vw, 168px); aspect-ratio: 1; opacity: 0; transition: opacity .16s ease; }
+.emote-pop img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 0 0 2px #f3ce8399, 0 10px 26px #000c;
+}
+.emote-pop.show { opacity: 1; }
+.emote-pop.show img { animation: emote-pop .26s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes emote-pop { from { transform: scale(.5); } to { transform: scale(1); } }
+.emote-pop.north { top: 2px; left: 50%; transform: translateX(-50%); }
+.emote-pop.south { bottom: 2px; left: 50%; transform: translateX(-50%); }
+.emote-pop.west { left: 2px; top: 50%; transform: translateY(-50%); }
+.emote-pop.east { right: 2px; top: 50%; transform: translateY(-50%); }
+
+/* 表情面板 */
+.chat-title { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+#emote-btn { font-size: 12px; padding: 3px 9px; border-radius: 999px; }
+#emote-btn:disabled { opacity: .45; }
+#emote-panel { margin: 0 0 8px; padding: 6px; border: 1px solid var(--line); border-radius: 9px; background: #0c2828; }
+#emote-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+#emote-tabs button { font-size: 12px; padding: 2px 9px; border-radius: 999px; }
+#emote-tabs button[aria-selected=true] { background: var(--gold); border-color: var(--gold); color: #282516; font-weight: 750; }
+#emote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 5px; max-height: 168px; overflow: auto; }
+#emote-grid button { padding: 2px; border-radius: 7px; background: #10201c; aspect-ratio: 1; }
+#emote-grid img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#emote-grid p { grid-column: 1 / -1; margin: 4px; color: var(--muted); font-size: 12px; }
+

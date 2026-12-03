@@ -7,11 +7,22 @@ import { Accounts, remoteIP } from './accounts.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { SKINS } from '../public/characters.js';
 import { findVoicePack, voiceLine } from '../public/voicepacks.js';
+import { EMOTE_URL_PREFIX, scanEmotes } from './emotes.js';
 import { Game, settleChips, START_CHIPS } from './game.js';
 
 const port = Number(process.env.PORT) || 3001;
 const root = fileURLToPath(new URL('../public', import.meta.url));
-const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp' };
+const emotesRoot = fileURLToPath(new URL('../表情库', import.meta.url));
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+};
 const seats = Array(4).fill(null);
 const history = [];
 const accounts = new Accounts(process.env.MAHJONG_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url)));
@@ -25,14 +36,28 @@ let botTimer = null;
 let claimTimer = null;
 let turnTimer = null;
 
+// 表情库：启动时扫一次，客户端打开表情面板时会再扫一次，加图后不用重启
+let emotePacks = scanEmotes(emotesRoot);
+let emoteFiles = new Set(emotePacks.flatMap(pack => pack.images));
+
+function refreshEmotes() {
+  emotePacks = scanEmotes(emotesRoot);
+  emoteFiles = new Set(emotePacks.flatMap(pack => pack.images));
+  return emotePacks;
+}
+
 const server = createServer(async (req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
   try {
     const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    const path = join(root, pathname === '/' ? 'index.html' : pathname);
-    if (!path.startsWith(root + sep)) return res.writeHead(404).end();
+    // /emotes/ 指向仓库根目录的「表情库」，其余走 public
+    const fromEmotes = pathname.startsWith(EMOTE_URL_PREFIX);
+    const base = fromEmotes ? emotesRoot : root;
+    const rel = fromEmotes ? pathname.slice(EMOTE_URL_PREFIX.length - 1) : pathname === '/' ? 'index.html' : pathname;
+    const path = join(base, rel);
+    if (!path.startsWith(base + sep)) return res.writeHead(404).end();
     const data = await readFile(path);
-    res.writeHead(200, { 'Content-Type': mime[extname(path)] || 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': mime[extname(path).toLowerCase()] || 'application/octet-stream' });
     res.end(req.method === 'HEAD' ? undefined : data);
   } catch {
     res.writeHead(404).end();
@@ -184,7 +209,7 @@ function enter(ws, account, token) {
   ws.token = token || randomUUID();
   sessions.set(ws.token, account);
   if (reserved) reserved.ws = ws;
-  send(ws, { type: 'hello', token: ws.token, profile: ws.profile, history });
+  send(ws, { type: 'hello', token: ws.token, profile: ws.profile, history, emotes: emotePacks });
   room();
   if (reserved && live()) afterAction();
   else sync(ws);
@@ -276,6 +301,17 @@ wss.on('connection', (ws, request) => {
         history.push(message);
         if (history.length > 40) history.shift();
         broadcast({ type: 'chat', message });
+        break;
+      }
+      case 'emotes':
+        send(ws, { type: 'emotes', packs: refreshEmotes() });
+        break;
+      case 'emote': {
+        // 只认表情库里存在的图片，别处传入的地址一律忽略
+        if (seat < 0 || typeof msg.src !== 'string' || !emoteFiles.has(msg.src)) break;
+        if (Date.now() - (ws.lastEmote || 0) < 400) break;
+        ws.lastEmote = Date.now();
+        broadcast({ type: 'emote', seat, name: ws.profile.name, src: msg.src });
         break;
       }
     }
