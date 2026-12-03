@@ -21,7 +21,7 @@ const stalks = [
   [[27, 36], [73, 36], [27, 93], [73, 93]],
   [[27, 28], [73, 28], [50, 65], [27, 103], [73, 103]],
   dots[5], [[50, 16], [27, 49], [73, 49], [27, 81], [73, 81], [27, 112], [73, 112]],
-  dots[7], dots[8],
+  null, dots[8],
 ];
 const art = new Map();
 
@@ -68,6 +68,25 @@ function drawStalk(ctx, x, y, length, color) {
   ctx.restore();
 }
 
+function drawEightBamboo(ctx) {
+  for (const [points, color] of [
+    [[[12, 22], [31, 55], [50, 22], [69, 55], [88, 22]], ink.green],
+    [[[12, 108], [31, 75], [50, 108], [69, 75], [88, 108]], ink.blue],
+  ]) {
+    for (let i = 1; i < points.length; i++) {
+      const [x, y] = points[i - 1];
+      const [nextX, nextY] = points[i];
+      const dx = nextX - x;
+      const dy = nextY - y;
+      ctx.save();
+      ctx.translate(x + dx / 2, y + dy / 2);
+      ctx.rotate(Math.atan2(-dx, dy));
+      drawStalk(ctx, 0, 0, Math.hypot(dx, dy) - 4, color);
+      ctx.restore();
+    }
+  }
+}
+
 function drawBird(ctx) {
   ctx.fillStyle = ink.green;
   ctx.beginPath();
@@ -111,11 +130,13 @@ export function suitArt(tile) {
     dots[rankIndex].forEach(([x, y], i) => drawDot(ctx, x, y, radius, ink[dotColors[rankIndex][i]], rankIndex === 0));
   } else if (rankIndex === 0) {
     drawBird(ctx);
+  } else if (rankIndex === 7) {
+    drawEightBamboo(ctx);
   } else {
     const length = rankIndex <= 3 ? 39 : rankIndex <= 5 ? 29 : 24;
     stalks[rankIndex].forEach(([x, y], i) => {
       const red = (rankIndex === 4 && i === 2) || (rankIndex === 6 && i === 0) || (rankIndex === 8 && i >= 3 && i < 6);
-      const color = red ? ink.red : rankIndex === 7 ? ink.blue : ink.green;
+      const color = red ? ink.red : ink.green;
       drawStalk(ctx, x, y, length, color);
     });
   }
