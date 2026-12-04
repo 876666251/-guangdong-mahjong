@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { Accounts, remoteIP } from './accounts.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { SKINS } from '../public/characters.js';
-import { findVoicePack, voiceLine } from '../public/voicepacks.js';
+import { findVoicePack, foulLine, voiceLine } from '../public/voicepacks.js';
 import { EMOTE_URL_PREFIX, scanEmotes } from './emotes.js';
-import { Game, settleChips, START_CHIPS } from './game.js';
+import { GHOST_CATCH_LIMIT, GHOST_COOLDOWN_MS, GHOST_WINDOW_MS, ghostCatchResult, ghostTiles, neighborsOf } from './ghost.js';
+import { BASE_CHIPS, canWin, FAST_CLAIM_MS, FAST_TURN_MS, Game, settleChips, settleFoul, START_CHIPS } from './game.js';
 
 const port = Number(process.env.PORT) || 3001;
 const root = fileURLToPath(new URL('../public', import.meta.url));
@@ -35,6 +36,8 @@ let dealer = 0;
 let botTimer = null;
 let claimTimer = null;
 let turnTimer = null;
+let ghost = null; // { seat, target, until } 正在进行的鬼手
+let ghostTimer = null;
 
 // 表情库：启动时扫一次，客户端打开表情面板时会再扫一次，加图后不用重启
 let emotePacks = scanEmotes(emotesRoot);
@@ -77,13 +80,89 @@ const voiceAt = new Map(); // 每个座位上一句台词的时间，避免连�
  */
 function speak(seat, kind) {
   const member = seats[seat];
-  const text = member ? voiceLine(member.profile.voicepack) : '';
+  const text = member ? (kind === 'foul' ? foulLine() : voiceLine(member.profile.voicepack)) : '';
   if (!text) return;
   const now = Date.now();
-  if (kind !== 'start' && now - (voiceAt.get(seat) || 0) < 8000) return;
+  if (kind !== 'start' && kind !== 'foul' && now - (voiceAt.get(seat) || 0) < 8000) return;
   voiceAt.set(seat, now);
   broadcast({ type: 'voice', seat, name: member.profile.name, text, kind });
   console.log(`[voice] ${member.profile.name}（${kind}）：${text}`);
+}
+
+// ---------- 鬼手 ----------
+// 摸相邻两家靠你这一侧的三张牌。被摸的人 3 秒内点「抓住」可以打断；
+// 每个使用者累计被抓 3 次，赔给最后一次抓住他的人 1 筹码。
+
+function ghostClear() {
+  ghost = null;
+  clearTimeout(ghostTimer);
+  ghostTimer = null;
+}
+
+/** 座位离席/开局时，把和他有关的鬼手取消掉 */
+function ghostCancelFor(seat) {
+  if (ghost && (ghost.seat === seat || ghost.target === seat)) ghostClear();
+}
+
+function ghostStart(ws, target) {
+  if (!live() || ghost) return;
+  const seat = seatOf(ws);
+  if (seat < 0 || !Number.isInteger(target) || !neighborsOf(seat).includes(target)) return;
+  if (!seats[target]?.profile) return;
+  if (Date.now() - (ws.lastGhost || 0) < GHOST_COOLDOWN_MS) return;
+  ws.lastGhost = Date.now();
+  ghost = { seat, target, until: Date.now() + GHOST_WINDOW_MS };
+  send(ws, { type: 'ghost-wait', until: ghost.until });
+  send(seats[target].ws, { type: 'ghost-alert', until: ghost.until });
+  ghostTimer = setTimeout(ghostResolve, GHOST_WINDOW_MS);
+  console.log(`[ghost] ${ws.profile.name} 伸手摸 ${seats[target].profile.name} 的牌`);
+}
+
+/** 没人抓住：把三张牌发给伸手的人，其他人只知道"他摸了牌" */
+function ghostResolve() {
+  const g = ghost;
+  ghostClear();
+  if (!g || !game) return;
+  const actor = seats[g.seat];
+  const victim = seats[g.target];
+  if (!actor || !victim) return;
+  send(actor.ws, { type: 'ghost-peek', tiles: ghostTiles(game.hands[g.target], g.target, g.seat, game.ghost) });
+  broadcast({
+    type: 'chat',
+    message: { name: '牌桌', text: `${actor.profile.name} 摸了 ${victim.profile.name} 的牌` },
+  });
+}
+
+function ghostCatch(ws) {
+  if (!ghost) return;
+  const g = ghost;
+  if (seatOf(ws) !== g.target) return;
+  ghostClear();
+  const actor = seats[g.seat];
+  const victim = seats[g.target];
+  if (!actor || !victim) return;
+  const result = ghostCatchResult((actor.ghostCaught || 0) + 1);
+  actor.ghostCaught = result.count;
+  if (result.paid && game.rated) {
+    actor.profile.chips -= 1;
+    victim.profile.chips += 1;
+    accounts.save();
+  }
+  const paid = result.paid && game.rated ? 1 : 0;
+  const times = result.paid ? GHOST_CATCH_LIMIT : result.count;
+  broadcast({
+    type: 'chat',
+    message: {
+      name: '牌桌',
+      text: paid
+        ? `${actor.profile.name} 摸牌被 ${victim.profile.name} 抓住，赔 1 筹码`
+        : `${actor.profile.name} 摸牌被 ${victim.profile.name} 抓住（${times}/${GHOST_CATCH_LIMIT}）`,
+    },
+  });
+  send(actor.ws, { type: 'ghost-caught', by: g.target, paid, count: result.count });
+  send(victim.ws, { type: 'ghost-caught-ok', paid });
+  for (const client of wss.clients) if (client.profile) sync(client);
+  console.log(`[ghost] ${victim.profile.name} 抓住 ${actor.profile.name}${paid ? '，赔 1 筹码' : ''}`);
 }
 
 function room() {
@@ -98,7 +177,16 @@ function room() {
 function sync(ws) {
   const view = game?.view(seatOf(ws)) || null;
   if (view) view.rated = game.rated;
-  send(ws, { type: 'state', seat: seatOf(ws), chips: ws.profile.chips, record: ws.account.record, game: view });
+  const index = seatOf(ws);
+  send(ws, {
+    type: 'state',
+    seat: index,
+    chips: ws.profile.chips,
+    record: ws.account.record,
+    ghostCaught: seats[index]?.ghostCaught || 0,
+    ghostLimit: GHOST_CATCH_LIMIT,
+    game: view,
+  });
 }
 
 function clearInactiveSeats() {
@@ -113,14 +201,21 @@ function afterAction() {
   clearTimeout(turnTimer);
   for (const event of game.events.splice(0)) speak(event.seat, event.kind);
   if (game.phase === 'over') {
+    ghostClear();
     if (!game.settled) {
       game.settled = true;
       if (game.rated) {
-        const changes = game.result ? settleChips(seats.map(seat => seat.profile.chips), game.winner, game.result.stake) : [0, 0, 0, 0];
+        const balances = seats.map(seat => seat.profile.chips);
+        const changes = game.foul
+          ? settleFoul(balances, game.foul.seat, BASE_CHIPS)
+          : game.result ? settleChips(balances, game.winner, game.result.stake) : [0, 0, 0, 0];
         if (game.result) game.result.changes = changes;
+        if (game.foul) game.foul.changes = changes;
         seats.forEach((seat, i) => {
           seat.profile.chips += changes[i];
-          const result = game.winner === null ? 'draw' : game.winner === i ? 'win' : 'loss';
+          const result = game.foul
+            ? (game.foul.seat === i ? 'loss' : 'win')
+            : game.winner === null ? 'draw' : game.winner === i ? 'win' : 'loss';
           accounts.record(seat.account, result, changes[i]);
         });
         accounts.save();
@@ -151,7 +246,7 @@ function botAct() {
   for (let i = 0; i < seats.length; i++) {
     const actions = game.choices(i);
     if (seats[i]?.ws || !actions.length) continue;
-    if (actions.includes('win')) game.act(i, 'win');
+    if (actions.includes('win') && canWin(game.hands[i], game.melds[i].length, game.ghost)) game.act(i, 'win');
     else if (actions.includes('kong')) game.act(i, 'kong', game.kongs(i)[0]);
     else if (actions.includes('pong')) game.act(i, 'pong');
     else {
@@ -181,13 +276,14 @@ function clean(value, max) {
   return typeof value === 'string' ? value.replace(/[\p{Cc}]/gu, ' ').trim().slice(0, max) : '';
 }
 
-function start(ws, fillBots) {
+function start(ws, fillBots, fast) {
   if (live() || seatOf(ws) < 0 || (!fillBots && (seats.includes(null) || seats.some(seat => seat.profile.chips < 1)))) return;
   if (game) dealer = (dealer + 1) % 4;
   seats.forEach((seat, i) => {
     if (!seat) seats[i] = { profile: { name: `电脑 ${i + 1}`, skin: ['lulu', 'meng', 'ling', 'lu-mei'][i], chips: START_CHIPS } };
   });
-  game = new Game(dealer);
+  game = new Game(dealer, undefined, undefined, fast ? { turnMs: FAST_TURN_MS, claimMs: FAST_CLAIM_MS, fast: true } : {});
+  ghostClear();
   game.rated = seats.every(seat => !!seat.ws && seat.profile.chips > 0);
   room();
   afterAction();
@@ -283,7 +379,7 @@ wss.on('connection', (ws, request) => {
         }
         break;
       case 'start':
-        start(ws, msg.bots === true);
+        start(ws, msg.bots === true, msg.fast === true);
         break;
       case 'action':
         if (live() && (game.autoDiscard() || game.act(seat, msg.action, msg.tile))) afterAction();
@@ -314,12 +410,19 @@ wss.on('connection', (ws, request) => {
         broadcast({ type: 'emote', seat, name: ws.profile.name, src: msg.src });
         break;
       }
+      case 'ghost':
+        ghostStart(ws, msg.target);
+        break;
+      case 'ghost-catch':
+        ghostCatch(ws);
+        break;
     }
   });
   ws.on('close', () => {
     if (!ws.profile) return;
     const seat = seatOf(ws);
     if (seat >= 0) {
+      ghostCancelFor(seat);
       if (live() && seats.some(entry => entry?.ws && entry.ws !== ws)) {
         seats[seat].ws = null;
         afterAction();

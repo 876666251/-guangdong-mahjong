@@ -109,6 +109,19 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 240px)
 #hand button:not(:disabled):hover, #hand button:focus-visible { transform: translateY(-4px); outline: 2px solid var(--gold); }
 .game-controls { text-align: center; }
 #status { margin: 8px 0; min-height: 1.5em; color: var(--cream); }
+.fast-row { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.fast-row:has(input:disabled) { opacity: .5; }
+
+/* 鬼手：伸手按钮、被抓提示、摸到的三张牌 */
+.ghost-bar { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; margin-top: 6px; }
+.ghost-bar button { font-size: 13px; padding: 4px 10px; }
+.ghost-bar button.catch { background: #c0392b; border-color: #e05c4a; color: #fff; font-weight: 750; animation: ghost-pulse 1s ease-in-out infinite; }
+.ghost-hint { color: var(--muted); font-size: 12px; }
+@keyframes ghost-pulse { 50% { transform: scale(1.06); } }
+#peek { margin: 4px auto 0; padding: 4px 10px; width: fit-content; border: 1px solid var(--gold); border-radius: 9px; background: #132c25; text-align: center; }
+#peek small { display: block; color: var(--gold); font-size: 12px; margin-bottom: 2px; }
+#peek > div { display: flex; gap: 4px; justify-content: center; }
+#peek .tile { width: clamp(26px, 4vw, 40px); height: clamp(34px, 5.4vw, 54px); font-size: clamp(16px, 2.6vw, 26px); }
 #actions, .field { display: flex; gap: 6px; flex-wrap: wrap; }
 #actions { justify-content: center; }
 button, input, select { font: inherit; color: inherit; background: #263a32; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; }
@@ -197,6 +210,8 @@ summary { cursor: pointer; color: var(--gold); font-size: 13px; }
 .voice-bubble.south { bottom: 6px; left: 50%; transform: translateX(-50%); }
 .voice-bubble.west { left: 6px; top: 50%; transform: translateY(-50%); }
 .voice-bubble.east { right: 6px; top: 50%; transform: translateY(-50%); }
+.voice-row { display: flex; gap: 6px; }
+.voice-row select { flex: 1; min-width: 0; }
 .voice-preview { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .voice-preview:empty { display: none; }
 

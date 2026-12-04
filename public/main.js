@@ -1,6 +1,6 @@
 import { SKINS } from './characters.js';
 import { suitArt } from './tile-art.js';
-import { findVoicePack, VOICE_PACKS } from './voicepacks.js';
+import { findVoicePack, selectableVoicePacks } from './voicepacks.js';
 
 const $ = id => document.getElementById(id);
 const positions = ['south', 'east', 'north', 'west'];
@@ -22,6 +22,12 @@ let connected = false;
 let chips = 50;
 let turnEnds = 0;
 let claimEnds = 0;
+let ghostWait = 0; // 自己伸手的截止时间
+let ghostAlert = 0; // 自己被摸的截止时间
+let ghostCaught = 0; // 自己被抓住的次数
+let ghostLimit = 3;
+let ghostKey = '';
+let peekTimer = 0;
 let record = { played: 0, wins: 0, draws: 0, recent: [] };
 
 for (const [key, skin] of Object.entries(SKINS)) $('skin').add(new Option(skin.name, key));
@@ -29,7 +35,7 @@ const uploadedOption = new Option('自定义角色', 'uploaded');
 uploadedOption.disabled = true;
 uploadedOption.hidden = true;
 $('skin').add(uploadedOption);
-for (const pack of VOICE_PACKS) $('voice').add(new Option(pack.name, pack.id));
+for (const pack of selectableVoicePacks()) $('voice').add(new Option(pack.name, pack.id));
 $('name').value = profile.name;
 $('skin').value = profile.skin;
 $('theme').value = localStorage.getItem('mahjong-theme') || 'jade';
@@ -149,6 +155,73 @@ function renderEmotePanel() {
 function updateVoicePreview() {
   const pack = findVoicePack($('voice').value);
   $('voice-preview').textContent = pack && pack.lines.length ? `预览：${pack.lines.join(' / ')}` : '';
+  $('voice-try').disabled = !(pack && pack.lines.length);
+}
+
+// ---------- 鬼手 ----------
+// 摸相邻两家靠你这一侧的三张牌；被摸的人限时点「抓住」；累计被抓 3 次赔 1 筹码。
+
+function renderGhost() {
+  const now = Date.now();
+  const alertLeft = ghostAlert > now ? Math.ceil((ghostAlert - now) / 1000) : 0;
+  const waitLeft = ghostWait > now ? Math.ceil((ghostWait - now) / 1000) : 0;
+  const live = !!game && game.phase !== 'over';
+  const key = [alertLeft, waitLeft, seat, ghostCaught, ghostLimit, live, connected ? 1 : 0].join('|');
+  if (key === ghostKey) return;
+  ghostKey = key;
+  if (!alertLeft) ghostAlert = 0;
+  if (!waitLeft) ghostWait = 0;
+
+  const bar = $('ghost-bar');
+  bar.replaceChildren();
+  if (alertLeft) {
+    const btn = button(`抓住！(${alertLeft})`, () => {
+      send('ghost-catch');
+      ghostAlert = 0;
+      ghostKey = '';
+      renderGhost();
+    }, true);
+    btn.classList.add('catch');
+    bar.append(btn);
+    bar.hidden = false;
+    return;
+  }
+  if (waitLeft) {
+    const hint = document.createElement('span');
+    hint.className = 'ghost-hint';
+    hint.textContent = `正在伸手… ${waitLeft}`;
+    bar.append(hint);
+    bar.hidden = false;
+    return;
+  }
+  if (!live || seat < 0) {
+    bar.hidden = true;
+    return;
+  }
+  for (const target of [(seat + 1) % 4, (seat + 3) % 4]) {
+    if (!room.seats[target]) continue;
+    bar.append(button(`鬼手 · ${seatName(target)}家`, () => send('ghost', { target })));
+  }
+  const hint = document.createElement('span');
+  hint.className = 'ghost-hint';
+  hint.textContent = `被抓 ${ghostCaught}/${ghostLimit}`;
+  bar.append(hint);
+  bar.hidden = false;
+}
+
+/** 摸到的三张牌，显示几秒后自动收起 */
+function showPeek(tiles) {
+  const box = $('peek');
+  const label = document.createElement('small');
+  label.textContent = '摸到的三张牌';
+  const row = document.createElement('div');
+  if (Array.isArray(tiles)) row.append(...tiles.map(tile => tileNode(tile)));
+  box.replaceChildren(label, row);
+  box.hidden = false;
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => {
+    box.hidden = true;
+  }, 8000);
 }
 
 function connect() {
@@ -180,6 +253,8 @@ function connect() {
       render();
     } else if (message.type === 'state') {
       game = message.game;
+      ghostCaught = message.ghostCaught || 0;
+      ghostLimit = message.ghostLimit || 3;
       const receivedAt = performance.now();
       turnEnds = game?.turnMs == null ? 0 : receivedAt + game.turnMs;
       claimEnds = game?.claim ? receivedAt + (game.claim.ms ?? Math.max(0, game.claim.until - Date.now())) : 0;
@@ -193,6 +268,22 @@ function connect() {
     else if (message.type === 'emotes') {
       emotePacks = Array.isArray(message.packs) ? message.packs : [];
       renderEmotePanel();
+    } else if (message.type === 'ghost-wait') {
+      ghostWait = message.until;
+      renderGhost();
+    } else if (message.type === 'ghost-alert') {
+      ghostAlert = message.until;
+      renderGhost();
+    } else if (message.type === 'ghost-peek') {
+      ghostWait = 0;
+      showPeek(message.tiles);
+      renderGhost();
+    } else if (message.type === 'ghost-caught') {
+      ghostWait = 0;
+      renderGhost();
+    } else if (message.type === 'ghost-caught-ok') {
+      ghostAlert = 0;
+      renderGhost();
     }
   };
   ws.onclose = () => {
@@ -300,7 +391,7 @@ function renderSeat(position, index, live) {
     bather.append(characterImage(member, angle));
     section.append(bather);
     const label = document.createElement('small');
-    const delta = game?.result?.changes?.[index];
+    const delta = game?.result?.changes?.[index] ?? game?.foul?.changes?.[index];
     const amount = delta === undefined || delta === 0 ? String(member.chips) : `${member.chips}（${delta > 0 ? '+' : ''}${delta}）`;
     const pack = findVoicePack(member.voicepack);
     label.textContent = [own && '我', member.bot && '电脑', game?.dealer === index && '庄', `筹码 ${amount}`, pack?.short]
@@ -384,6 +475,7 @@ function renderClock() {
   const now = performance.now();
   $('turn-clock').textContent = connected && turnEnds ? `出牌 ${Math.max(0, Math.ceil((turnEnds - now) / 1000))} 秒` : '';
   if (!$('claim-preview').hidden) $('claim-clock').textContent = `${Math.max(0, Math.ceil((claimEnds - now) / 1000))} 秒`;
+  renderGhost();
 }
 setInterval(renderClock, 200);
 
@@ -400,10 +492,12 @@ function render() {
   renderClock();
   placeAtSeats(voiceNodes);
   placeAtSeats(emoteNodes);
+  renderGhost();
   const canEmote = connected && seat >= 0;
   $('emote-btn').disabled = !canEmote;
   if (!canEmote) $('emote-panel').hidden = true;
   const live = !!game && game.phase !== 'over';
+  $('fast').disabled = live || !connected;
   const anchor = Math.max(0, seat);
   positions.forEach((position, offset) => renderSeat(position, (anchor + offset) % 4, live));
   $('wall').textContent = game ? `余 ${game.remaining} 张` : '未开局';
@@ -430,12 +524,15 @@ function render() {
 
   let status = connected ? '' : '正在连接…';
   if (connected && !live) {
-    if (game) status = game.winner === null ? '牌墙摸完，流局' : `${seatName(game.winner)}家自摸`;
-    else status = seat < 0 ? '选择空位入座，也可以观战' : '等待四人入座';
+    if (game) {
+      status = game.foul
+        ? `${seatName(game.foul.seat)}家炸胡`
+        : game.winner === null ? '牌墙摸完，流局' : `${seatName(game.winner)}家自摸`;
+    } else status = seat < 0 ? '选择空位入座，也可以观战' : '等待四人入座';
     if (seat >= 0) {
       const full = room.seats.every(Boolean);
-      if (full && room.seats.every(member => member.chips > 0)) controls.append(button('正式开局', () => send('start'), true));
-      else if (!full) controls.append(button('补电脑练习', () => send('start', { bots: true }), true));
+      if (full && room.seats.every(member => member.chips > 0)) controls.append(button('正式开局', () => send('start', { fast: $('fast').checked }), true));
+      else if (!full) controls.append(button('补电脑练习', () => send('start', { bots: true, fast: $('fast').checked }), true));
       else status += ' · 有玩家筹码不足';
       controls.append(button('离席观战', () => send('watch')));
     }
@@ -443,6 +540,7 @@ function render() {
     if (game.phase === 'claim') status = game.actions.length ? '是否碰或杠？' : '等待其他玩家处理弃牌';
     else status = game.turn === seat ? '轮到你，请选一张牌打出' : `轮到${seatName(game.turn)}家`;
     if (!game.rated) status += ' · 练习局';
+    if (game.fast) status += ' · 极速流';
     for (const action of game.actions) {
       if (action === 'discard') continue;
       if (action === 'kong' && game.phase === 'discard') {
@@ -450,7 +548,12 @@ function render() {
           const label = game.melds[seat].some(meld => meld.kind === 'pong' && meld.tile === tile) ? '补杠' : '暗杠';
           controls.append(button(label + ' ' + tileNode(tile).getAttribute('aria-label'), () => send('action', { action, tile })));
         }
-      } else controls.append(button(actions[action], () => send('action', { action }), action === 'win'));
+      } else {
+        const node = button(actions[action], () => send('action', { action }), action === 'win');
+        // 胡不胡由系统判定：喊错了就是炸胡，赔每家底分
+        if (action === 'win') node.title = '成牌算自摸；不成牌就是炸胡，赔其他三家各 2 筹码';
+        controls.append(node);
+      }
     }
   }
   $('status').textContent = status;
@@ -472,6 +575,13 @@ $('skin').onchange = event => {
 $('voice').onchange = event => {
   if (send('profile', { voicepack: event.target.value })) $('profile-status').textContent = '';
   updateVoicePreview();
+};
+// 试听：只在自己屏幕上弹一句，不广播；正式效果仍然是开局/碰/杠/自摸时自动播
+$('voice-try').onclick = () => {
+  const pack = findVoicePack($('voice').value);
+  if (!pack || !pack.lines.length) return;
+  const line = pack.lines[Math.floor(Math.random() * pack.lines.length)];
+  showVoice(seat >= 0 ? seat : 0, profile.name || '我', line);
 };
 async function readSkin(file) {
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {

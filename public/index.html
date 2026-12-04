@@ -37,10 +37,13 @@
         <section id="seat-south" class="seat south"></section>
       </div>
       <div id="hand" aria-label="我的手牌"></div>
+      <div id="peek" hidden></div>
       <div id="horses" hidden></div>
       <div class="game-controls">
         <p id="status" role="status">正在连接…</p>
         <div id="actions"></div>
+        <div id="ghost-bar" class="ghost-bar" hidden></div>
+        <label class="fast-row"><input type="checkbox" id="fast"> 极速流（出牌 / 碰杠限 10 秒）</label>
       </div>
     </section>
     <aside>
@@ -73,7 +76,10 @@
         </label>
         <div class="field stacked">
           <label for="voice">角色语音包</label>
-          <select id="voice"></select>
+          <div class="voice-row">
+            <select id="voice"></select>
+            <button type="button" id="voice-try">试听</button>
+          </div>
           <p id="voice-preview" class="voice-preview"></p>
         </div>
         <p id="profile-status" role="status"></p>

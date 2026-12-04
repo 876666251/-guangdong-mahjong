@@ -2,6 +2,9 @@ import { randomInt } from 'node:crypto';
 
 export const CLAIM_MS = 15000;
 export const TURN_MS = 30000;
+// 极速流：出牌和碰杠都只有 10 秒
+export const FAST_TURN_MS = 10000;
+export const FAST_CLAIM_MS = 10000;
 
 export const BASE_CHIPS = 2;
 export const START_CHIPS = 50;
@@ -83,6 +86,16 @@ export function settleChips(balances, winner, stake) {
   return changes;
 }
 
+/**
+ * 炸胡：喊胡的人赔其他每家底分，赔完本局结束。
+ * 余额不够时按人头均摊，保证不会扣成负数。
+ */
+export function settleFoul(balances, seat, stake = BASE_CHIPS) {
+  const others = balances.length - 1;
+  const each = Math.min(stake, Math.floor(balances[seat] / others));
+  return balances.map((_, i) => (i === seat ? 0 - each * others : each));
+}
+
 function shuffledWall() {
   const wall = Array.from({ length: 136 }, (_, i) => i % 34);
   for (let i = wall.length - 1; i > 0; i--) {
@@ -93,10 +106,14 @@ function shuffledWall() {
 }
 
 export class Game {
-  constructor(dealer = 0, wall = shuffledWall(), ghost = randomInt(34)) {
+  constructor(dealer = 0, wall = shuffledWall(), ghost = randomInt(34), rules = {}) {
     this.dealer = dealer;
     this.ghost = ghost;
     this.result = null;
+    this.foul = null; // 炸胡的人 { seat, changes }
+    this.turnMs = rules.turnMs ?? TURN_MS;
+    this.claimMs = rules.claimMs ?? CLAIM_MS;
+    this.fast = !!rules.fast; // 极速流
     // 供外层做提示（语音包字幕等）的事件队列，由调用方取走后清空
     this.events = [];
     this.hands = Array.from({ length: 4 }, () => wall.splice(-13));
@@ -112,7 +129,7 @@ export class Game {
     this.turn = seat;
     this.drawn = this.wall.pop();
     this.phase = this.drawn === undefined ? 'over' : 'discard';
-    this.turnUntil = this.phase === 'discard' ? now + TURN_MS : null;
+    this.turnUntil = this.phase === 'discard' ? now + this.turnMs : null;
     if (this.drawn !== undefined) this.hands[seat].push(this.drawn);
   }
 
@@ -132,9 +149,10 @@ export class Game {
       if (!this.claim.options.has(seat) || this.claim.replies.has(seat)) return [];
       return [...this.claim.options.get(seat), 'pass'];
     }
-    if (seat !== this.turn) return [];
+    if (this.phase !== 'discard' || seat !== this.turn) return [];
     const actions = ['discard'];
-    if (this.drawn !== undefined && canWin(this.hands[seat], this.melds[seat].length, this.ghost)) actions.push('win');
+    // 胡牌由玩家自己喊、服务器判定：不是胡牌就是炸胡，所以摸完牌总是给出「胡」这个选项
+    if (this.drawn !== undefined) actions.push('win');
     if (this.kongs(seat).length) actions.push('kong');
     return actions;
   }
@@ -144,6 +162,7 @@ export class Game {
   }
 
   act(seat, kind, tile, now = Date.now()) {
+    if (kind === 'win') return this.declareWin(seat);
     if (!this.choices(seat).includes(kind)) return false;
     if (this.phase === 'claim') {
       if (now >= this.claim.until) {
@@ -154,16 +173,7 @@ export class Game {
       if (this.claim.replies.size === this.claim.options.size) this.resolveClaim(now);
       return true;
     }
-    if (kind === 'win') {
-      this.winner = seat;
-      const count = this.hands[seat].includes(this.ghost) ? 8 : 10;
-      const wind = (seat - this.dealer + 4) % 4;
-      const horses = this.wall.splice(-Math.min(this.wall.length, count), Math.min(this.wall.length, count))
-        .reverse().map(tile => ({ tile, hit: horseWind(tile) === wind }));
-      this.result = { count, horses, stake: BASE_CHIPS + horses.filter(horse => horse.hit).length };
-      this.phase = 'over';
-      this.events.push({ kind: 'win', seat });
-    } else if (kind === 'kong') {
+    if (kind === 'kong') {
       if (!this.kongs(seat).includes(tile)) return false;
       const set = this.melds[seat].find(value => value.kind === 'pong' && value.tile === tile);
       this.remove(seat, tile, set ? 1 : 4);
@@ -184,11 +194,36 @@ export class Game {
       }
       if (options.size) {
         this.phase = 'claim';
-        this.claim = { seat, tile, options, replies: new Map(), until: now + CLAIM_MS };
+        this.claim = { seat, tile, options, replies: new Map(), until: now + this.claimMs };
       } else {
         this.draw((seat + 1) % 4, now);
       }
     }
+    return true;
+  }
+
+  /**
+   * 玩家喊胡。服务器自己判定：成牌就是自摸，不成牌就是炸胡（本局结束，喊的人赔底分）。
+   * 只有刚摸完牌、轮到自己出牌时才能喊。
+   */
+  declareWin(seat) {
+    if (this.phase !== 'discard' || seat !== this.turn || this.drawn === undefined) return false;
+    if (!canWin(this.hands[seat], this.melds[seat].length, this.ghost)) {
+      this.foul = { seat };
+      this.phase = 'over';
+      this.turnUntil = null;
+      this.events.push({ kind: 'foul', seat });
+      return true;
+    }
+    this.winner = seat;
+    const count = this.hands[seat].includes(this.ghost) ? 8 : 10;
+    const wind = (seat - this.dealer + 4) % 4;
+    const horses = this.wall.splice(-Math.min(this.wall.length, count), Math.min(this.wall.length, count))
+      .reverse().map(tile => ({ tile, hit: horseWind(tile) === wind }));
+    this.result = { count, horses, stake: BASE_CHIPS + horses.filter(horse => horse.hit).length };
+    this.phase = 'over';
+    this.turnUntil = null;
+    this.events.push({ kind: 'win', seat });
     return true;
   }
 
@@ -206,7 +241,7 @@ export class Game {
       else {
         this.turn = other;
         this.phase = 'discard';
-        this.turnUntil = now + TURN_MS;
+        this.turnUntil = now + this.turnMs;
         this.drawn = undefined;
       }
       return;
@@ -222,7 +257,7 @@ export class Game {
   view(seat) {
     return {
       phase: this.phase, turn: this.turn, dealer: this.dealer, winner: this.winner, remaining: this.wall.length,
-      ghost: this.ghost, result: this.result,
+      ghost: this.ghost, result: this.result, foul: this.foul, fast: this.fast,
       hands: this.hands.map((hand, i) => i === seat || this.phase === 'over'
         ? hand.slice().sort((a, b) => Number(b === this.ghost) - Number(a === this.ghost) || a - b)
         : hand.length),
